@@ -372,4 +372,130 @@ class Manager
         }
         return "";
     }
+
+    #[Route("task/submit")]
+    public static function submit(array $params)
+    {
+        $taskId = empty($params[0]) ? -1 : (int) $params[0];
+        if ($taskId == -1) {
+            header("location:/?q=task/list");
+            return "";
+        }
+
+        self::actions();
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            return self::handleSubmit($taskId);
+        }
+
+        return Helper::Template(
+            "task.submit",
+            self::templates_dir
+        )->Fill([
+            "task-id" => $taskId,
+            "task-name" => self::get($taskId)[\meta\tasks::NAME],
+        ])->Value();
+    }
+
+    private static function handleSubmit(int $taskId): string
+    {
+        if (empty($_FILES['solution'])) {
+            return "No file uploaded";
+        }
+
+        if (!\User\Manager::isLogged()) {
+            header("location:/?q=user/login");
+            return "";
+        }
+
+        $userId = (int) $_SESSION["user"][\meta\users::ID];
+
+        $contestId = self::getContestIdByTask($taskId);
+        if ($contestId === null) {
+            return "Task is not part of any contest";
+        }
+
+        $file = $_FILES['solution'];
+        if ($file['error'] !== UPLOAD_ERR_OK) {
+            return "Upload error: " . $file['error'];
+        }
+
+        $extension = pathinfo($file['name'], PATHINFO_EXTENSION);
+        if (!self::isValidExtension($extension)) {
+            return "Invalid file extension: " . $extension;
+        }
+
+        $timestamp = time();
+        $filename = $timestamp . "." . $extension;
+        
+        $uploadDir = config::contests_dir . "{$contestId}/{$taskId}/{$userId}/";
+        if (!is_dir($uploadDir)) {
+            mkdir($uploadDir, 0777, true);
+        }
+
+        $filePath = $uploadDir . $filename;
+        if (!move_uploaded_file($file['tmp_name'], $filePath)) {
+            return "Failed to save file";
+        }
+
+        $contestTaskId = self::getContestTaskId($contestId, $taskId);
+        
+        $crud = new Crud(config::$db, \meta\solutions::__name__);
+        $crud->Insert([
+            \meta\solutions::CONTESTANT_ID => $userId,
+            \meta\solutions::CONTEST_TASK_ID => $contestTaskId,
+            \meta\solutions::TIMESTAMP => $timestamp,
+            \meta\solutions::STATE => 0,
+            \meta\solutions::POINTS => 0,
+            \meta\solutions::PATH => $filePath,
+        ]);
+
+        header("location:/?q=contest/view/{$contestId}");
+        return "";
+    }
+
+    private static function getContestIdByTask(int $taskId): ?int
+    {
+        $result = config::$db->Select(
+            \meta\contest_tasks::__name__,
+            [\meta\contest_tasks::CONTEST_ID],
+            [\meta\contest_tasks::TASK_ID => $taskId]
+        );
+        if (empty($result)) {
+            return null;
+        }
+        return (int) $result[0][\meta\contest_tasks::CONTEST_ID];
+    }
+
+    private static function getContestTaskId(int $contestId, int $taskId): ?int
+    {
+        $result = config::$db->Select(
+            \meta\contest_tasks::__name__,
+            ['id'],
+            [
+                \meta\contest_tasks::CONTEST_ID => $contestId,
+                \meta\contest_tasks::TASK_ID => $taskId,
+            ]
+        );
+        if (empty($result)) {
+            return null;
+        }
+        return (int) $result[0]['id'];
+    }
+
+    private static function isValidExtension(string $extension): bool
+    {
+        $config = json_decode(file_get_contents(config::languages_config), true);
+        foreach ($config as $profile) {
+            if (isset($profile['extensions'])) {
+                foreach ($profile['extensions'] as $ext) {
+                    $ext = trim($ext);
+                    if (strcasecmp($ext, $extension) === 0) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
 }

@@ -29,6 +29,7 @@
     </div>
 </article>
 <div class="container">
+    <a href="/?q=task/submit/<!-- task-id -->" class="button">Submit solution</a>
     <a href="/?q=task/list" class="button">Back to tasks</a>
 </div>
 <script>
